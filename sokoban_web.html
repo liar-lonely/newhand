@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>推箱子求解器 - 可视化版</title>
+    <style>
+        body {
+            font-family: 'Microsoft YaHei', sans-serif;
+            background-color: #2c3e50;
+            color: white;
+            text-align: center;
+            padding: 20px;
+        }
+        h1 { margin-bottom: 10px; }
+        #game-container {
+            display: inline-block;
+            background-color: #34495e;
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px;
+        }
+        .row {
+            display: flex;
+            justify-content: center;
+        }
+        .cell {
+            width: 50px;
+            height: 50px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 30px;
+            margin: 2px;
+            border-radius: 5px;
+        }
+        .wall { background-color: #7f8c8d; }
+        .empty { background-color: #ecf0f1; }
+        .target { background-color: #e74c3c; border: 3px dashed #c0392b; }
+        .box { background-color: #f39c12; }
+        .player { background-color: #3498db; }
+        .box-on-target { background-color: #27ae60; }
+        
+        #controls {
+            margin: 20px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            margin: 5px;
+            cursor: pointer;
+            background-color: #3498db;
+            color: white;
+            border: none;
+            border-radius: 5px;
+        }
+        button:hover { background-color: #2980b9; }
+        button:disabled { background-color: #95a5a6; cursor: not-allowed; }
+        
+        #step-info {
+            font-size: 18px;
+            margin: 15px;
+            padding: 10px;
+            background-color: #34495e;
+            border-radius: 5px;
+        }
+        #solution {
+            margin: 20px;
+            font-size: 14px;
+            color: #bdc3c7;
+            max-width: 600px;
+            word-wrap: break-word;
+        }
+    </style>
+</head>
+<body>
+    <h1>推箱子求解器 - 可视化版</h1>
+    
+    <div id="game-container"></div>
+    
+    <div id="step-info">等待开始...</div>
+    
+    <div id="controls">
+        <button id="btn-start" onclick="startGame()">开始</button>
+        <button id="btn-prev" onclick="prevStep()" disabled>上一步</button>
+        <button id="btn-next" onclick="nextStep()" disabled>下一步</button>
+        <button id="btn-auto" onclick="autoPlay()" disabled>自动播放</button>
+    </div>
+    
+    <div id="solution"></div>
+
+    <script>
+        // 地图定义（永远不改）
+        const level = [
+            [1,1,1,1,1,1,1,1,1],
+            [1,1,1,0,4,0,1,1,1],
+            [1,0,3,3,3,3,3,0,1],
+            [1,0,2,2,2,2,2,0,1],
+            [1,0,0,0,1,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1]
+        ];
+        
+        // BFS求解得到的解法（76步）
+        const solution = [
+            'left','down','up','right','right','down','left','down','right',
+            'down','right','right','up','up','left','left','down','down',
+            'right','up','left','left','left','down','left','left','up',
+            'right','right','right','right','up','up','left','left','down',
+            'up','right','right','down','down','down','right','right','up',
+            'up','left','right','down','down','left','left','up','left',
+            'left','up','up','right','down','left','down','down','left',
+            'left','up','up','right','right','up','right','right','down',
+            'left','up','left','down'
+        ];
+        
+        // 游戏状态
+        let currentStep = 0;
+        let gameState = null;
+        let autoPlayInterval = null;
+        
+        // 符号映射
+        const symbols = {
+            0: '',      // 空地
+            1: '🧱',   // 墙
+            2: '❌',    // 目标点
+            3: '📦',    // 箱子
+            4: '🧑',    // 玩家
+            5: '✅'     // 箱子在目标点上
+        };
+        
+        const cssClasses = {
+            0: 'empty',
+            1: 'wall',
+            2: 'target',
+            3: 'box',
+            4: 'player',
+            5: 'box-on-target'
+        };
+        
+        // 初始化游戏状态
+        function initGame() {
+            gameState = {
+                map: JSON.parse(JSON.stringify(level)),
+                player: findPlayerPosition(),
+                boxes: findBoxPositions()
+            };
+        }
+        
+        function findPlayerPosition() {
+            for(let y=0; y<gameState.map.length; y++) {
+                for(let x=0; x<gameState.map[0].length; x++) {
+                    if(gameState.map[y][x] === 4) return {x, y};
+                }
+            }
+            return null;
+        }
+        
+        function findBoxPositions() {
+            let boxes = [];
+            for(let y=0; y<gameState.map.length; y++) {
+                for(let x=0; x<gameState.map[0].length; x++) {
+                    if(gameState.map[y][x] === 3) boxes.push({x, y});
+                }
+            }
+            return boxes;
+        }
+        
+        // 渲染地图
+        function render() {
+            const container = document.getElementById('game-container');
+            container.innerHTML = '';
+            
+            // 创建临时显示用的地图
+            let displayMap = JSON.parse(JSON.stringify(gameState.map));
+            
+            // 标记箱子在目标点上
+            const targets = [];
+            for(let y=0; y<level.length; y++) {
+                for(let x=0; x<level[0].length; x++) {
+                    if(level[y][x] === 2) targets.push({x, y});
+                }
+            }
+            
+            for(let box of gameState.boxes) {
+                const onTarget = targets.some(t => t.x === box.x && t.y === box.y);
+                displayMap[box.y][box.x] = onTarget ? 5 : 3;
+            }
+            
+            // 渲染
+            for(let y=0; y<displayMap.length; y++) {
+                const row = document.createElement('div');
+                row.className = 'row';
+                for(let x=0; x<displayMap[0].length; x++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell ' + cssClasses[displayMap[y][x]];
+                    cell.textContent = symbols[displayMap[y][x]];
+                    row.appendChild(cell);
+                }
+                container.appendChild(row);
+            }
+            
+            // 更新步数信息
+            document.getElementById('step-info').textContent = 
+                currentStep === 0 ? '初始状态 - 点击"开始"开始' : 
+                `第 ${currentStep} / ${solution.length} 步 - 方向: ${solution[currentStep-1]}`;
+        }
+        
+        // 执行一步移动
+        function applyMove(direction) {
+            const dirs = {
+                'up': {x: 0, y: -1},
+                'down': {x: 0, y: 1},
+                'left': {x: -1, y: 0},
+                'right': {x: 1, y: 0}
+            };
+            
+            const d = dirs[direction];
+            const newX = gameState.player.x + d.x;
+            const newY = gameState.player.y + d.y;
+            
+            // 检查是否撞墙
+            if(level[newY][newX] === 1) return false;
+            
+            // 检查是否是箱子
+            const boxIndex = gameState.boxes.findIndex(b => b.x === newX && b.y === newY);
+            if(boxIndex !== -1) {
+                // 推箱子
+                const boxNewX = newX + d.x;
+                const boxNewY = newY + d.y;
+                
+                // 检查箱子后面是否是墙或另一个箱子
+                if(level[boxNewY][boxNewX] === 1) return false;
+                if(gameState.boxes.some(b => b.x === boxNewX && b.y === boxNewY)) return false;
+                
+                // 移动箱子
+                gameState.boxes[boxIndex].x = boxNewX;
+                gameState.boxes[boxIndex].y = boxNewY;
+            }
+            
+            // 移动玩家
+            gameState.player.x = newX;
+            gameState.player.y = newY;
+            
+            return true;
+        }
+        
+        // 开始游戏
+        function startGame() {
+            initGame();
+            currentStep = 0;
+            render();
+            updateButtons();
+        }
+        
+        // 上一步
+        function prevStep() {
+            if(currentStep <= 0) return;
+            
+            // 重新初始化并执行到当前步的前一步
+            initGame();
+            for(let i=0; i<currentStep-1; i++) {
+                applyMove(solution[i]);
+            }
+            currentStep--;
+            render();
+            updateButtons();
+        }
+        
+        // 下一步
+        function nextStep() {
+            if(currentStep >= solution.length) return;
+            
+            applyMove(solution[currentStep]);
+            currentStep++;
+            render();
+            updateButtons();
+            
+            // 检查是否完成
+            if(currentStep === solution.length) {
+                document.getElementById('step-info').textContent = '🎉 恭喜通关！共 ' + solution.length + ' 步';
+                stopAutoPlay();
+            }
+        }
+        
+        // 自动播放
+        function autoPlay() {
+            if(autoPlayInterval) {
+                stopAutoPlay();
+            } else {
+                document.getElementById('btn-auto').textContent = '暂停';
+                autoPlayInterval = setInterval(() => {
+                    if(currentStep >= solution.length) {
+                        stopAutoPlay();
+                        return;
+                    }
+                    nextStep();
+                }, 500);
+            }
+        }
+        
+        function stopAutoPlay() {
+            if(autoPlayInterval) {
+                clearInterval(autoPlayInterval);
+                autoPlayInterval = null;
+                document.getElementById('btn-auto').textContent = '自动播放';
+            }
+        }
+        
+        // 更新按钮状态
+        function updateButtons() {
+            document.getElementById('btn-prev').disabled = currentStep <= 0;
+            document.getElementById('btn-next').disabled = currentStep >= solution.length;
+            document.getElementById('btn-auto').disabled = currentStep >= solution.length;
+        }
+        
+        // 显示解法
+        document.getElementById('solution').textContent = '解法: ' + solution.join(' → ');
+        
+        // 初始渲染
+        initGame();
+        render();
+    </script>
+</body>
+</html>
